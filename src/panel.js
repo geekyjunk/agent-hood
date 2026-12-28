@@ -1,0 +1,121 @@
+import { createAgentForm } from './agent-form.js';
+import { createTaskView } from './task.js';
+import { el } from './util.js';
+
+function readableOn(hex) {
+  const [r, g, b] = [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.22 ? '#17282e' : '#ffffff';
+}
+
+export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved }) {
+  let taskView = null;
+
+  const section = (title, body) => {
+    const node = el('section');
+    node.append(el('h3', '', title), body);
+    return node;
+  };
+
+  function show(title, subtitle, color, body) {
+    root.style.setProperty('--agent', `#${color.getHexString()}`);
+    root.style.setProperty('--on-agent', readableOn(color.getHex()));
+    const head = el('div', 'panel-head');
+    const name = el('h2', '', title);
+    name.id = 'panel-name';
+    const close = el('button', 'close');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close panel');
+    close.innerHTML =
+      '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    close.addEventListener('click', onClose);
+    head.append(name, el('p', '', subtitle), close);
+    root.replaceChildren(head, body);
+    root.inert = false;
+    root.classList.add('open');
+    return close;
+  }
+
+  /** Edit and remove, for agents made with the form. */
+  function manage(agent) {
+    const node = el('div', 'manage');
+    const error = el('p', 'error');
+    error.setAttribute('role', 'alert');
+    const button = (label, className, onClick) => {
+      const b = el('button', className, label);
+      b.type = 'button';
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const actions = el('div', 'actions');
+    const rest = () => actions.replaceChildren(
+      button('Edit agent', 'secondary', () => onEdit(agent)),
+      button('Remove', 'secondary', confirm),
+    );
+    function confirm() {
+      const keep = button('Keep', 'secondary', rest);
+      actions.replaceChildren(
+        el('p', '', `Remove ${agent.name} for good? Its prompt is deleted too.`),
+        button(`Remove ${agent.name}`, 'primary', () =>
+          runs.remove(agent.name).then(onRemoved, (problem) => (error.textContent = problem.message))),
+        keep,
+      );
+      keep.focus();
+    }
+    rest();
+    node.append(actions, error);
+    return node;
+  }
+
+  return {
+    root,
+
+    /** Shows the form for a new agent, or for editing `agent`. */
+    openForm(agent, color) {
+      taskView = null;
+      const { form, name } = createAgentForm(agent, { runs, onSaved, onCancel: onClose });
+      const body = el('div', 'panel-body');
+      body.append(form);
+      show(agent ? `Edit ${agent.name}` : 'New agent', '', color, body);
+      name.focus({ preventScroll: true });
+    },
+
+    open(agent, color) {
+      const body = el('div', 'panel-body');
+      if (agent.does) body.append(section('What it does', el('p', '', agent.does)));
+      taskView = createTaskView(agent, runs);
+      body.append(taskView.root);
+
+      const details = Object.entries({
+        Model: agent.model,
+        Tools: agent.tools?.join(', '),
+        'Not allowed': agent.disallowedTools?.join(', '),
+        Skills: agent.skills?.join(', '),
+        ...agent.details,
+      }).filter(([, value]) => value);
+      if (details.length) {
+        const list = el('dl');
+        for (const [label, value] of details) list.append(el('dt', '', label), el('dd', '', String(value)));
+        body.append(list);
+      }
+      body.append(section('System prompt', el('pre', '', agent.systemPrompt?.trim() || 'No system prompt yet.')));
+      if (agent.source) body.append(el('p', 'source', `From ${agent.source}`));
+
+      if (agent.created) body.append(manage(agent));
+
+      show(agent.name, agent.role, color, body).focus({ preventScroll: true });
+    },
+
+    updateRun(run) {
+      taskView?.update(run);
+    },
+
+    close() {
+      taskView = null;
+      root.classList.remove('open');
+      root.inert = true;
+    },
+  };
+}
