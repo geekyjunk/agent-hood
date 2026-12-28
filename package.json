@@ -1,0 +1,19 @@
+{
+  "name": "agent-hood",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/gabarito": "^6.0.0",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}
