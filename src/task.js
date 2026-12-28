@@ -30,10 +30,8 @@ function duration(run) {
 
 const stepText = (step) => (step.kind === 'tool' ? [step.name, step.text].filter(Boolean).join(': ') : step.text);
 
-/** The part of the panel that gives an agent a task and shows how it is going. */
+/** The form that gives an agent a task, and the report that shows how its latest run is going. */
 export function createTaskView(agent, runs) {
-  const root = el('div', 'task');
-
   const form = el('form');
   const task = el('textarea');
   task.rows = 4;
@@ -97,7 +95,6 @@ export function createTaskView(agent, runs) {
   const top = el('div', 'report-top');
   top.append(status, stop);
   report.append(top, brief, questions.root, now, result, refused, history);
-  root.append(report, form);
 
   let shown = null;
   stop.addEventListener('click', () => {
@@ -109,7 +106,6 @@ export function createTaskView(agent, runs) {
   });
 
   function update(run) {
-    report.hidden = !run;
     const running = run?.status === 'running';
     form.hidden = running;
     if (!run) return;
@@ -149,5 +145,5 @@ export function createTaskView(agent, runs) {
   }
 
   update(runs.latest(agent.name));
-  return { root, update };
+  return { form, report, update };
 }

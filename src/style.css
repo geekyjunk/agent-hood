@@ -229,6 +229,43 @@ body:has(#panel.open) #waiting {
   outline-offset: -4px;
 }
 
+.tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  /* Overlaps the head, so no seam shows between them. */
+  margin-top: -1px;
+  padding: 0 28px;
+  background: var(--agent);
+  color: var(--on-agent);
+}
+
+.tabs button {
+  padding: 8px 18px 9px;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  font-weight: 600;
+}
+
+.tabs button:hover {
+  background: rgb(0 0 0 / 0.14);
+}
+
+.tabs button.needs-you {
+  background: #ffd23e;
+  color: var(--ink);
+}
+
+.tabs button[aria-selected='true'] {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.tabs button:focus-visible {
+  outline-color: currentColor;
+  outline-offset: -4px;
+}
+
 .panel-body {
   display: grid;
   align-content: start;
@@ -247,18 +284,13 @@ body:has(#panel.open) #waiting {
 }
 
 form,
-.report,
-.task {
+.report {
   display: grid;
   gap: 14px;
 }
 
-.task {
-  gap: 28px;
-}
-
-.task h3 {
-  margin: 0;
+.panel-body :is(form, .report) h3 {
+  margin-bottom: 0;
 }
 
 .field {
@@ -605,6 +637,10 @@ pre {
   .close {
     top: 12px;
     right: 12px;
+  }
+
+  .tabs {
+    padding: 0 20px;
   }
 
   .panel-body {

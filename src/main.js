@@ -31,6 +31,7 @@ const panel = createPanel(document.querySelector('#panel'), {
   onEdit: openForm,
   onSaved: (name) => reloadTo(name),
   onRemoved: () => reloadTo(null),
+  onTab: () => showRun(runs.latest(selected.agent.name)),
 });
 
 const residents = agents.map((agent, i) => {
@@ -123,14 +124,14 @@ function showRun(run) {
   label.classList.toggle('needs-you', waiting);
   showWaiting();
 
-  // The outcome stays on the label until someone opens the agent to read it.
-  if (resident === selected && !running) resident.seen = run.id;
+  if (resident === selected) panel.updateRun(run);
+
+  // The outcome stays on the label until someone opens the run to read it.
+  if (resident === selected && !running && panel.showsRun()) resident.seen = run.id;
   note.textContent = waiting ? 'needs you' : resident.seen === run.id ? '' : NOTES[run.status];
   label.dataset.status = run.status;
 
-  if (resident !== selected) return;
-  panel.updateRun(run);
-  if (isNew && running) focusOn(resident);
+  if (resident === selected && isNew && running) focusOn(resident);
 }
 
 /** Shows the form for a new agent, or for editing one made here. */
@@ -147,7 +148,7 @@ function closePanel() {
     // Cancelling an edit goes back to the agent.
     const resident = selected;
     formOpen = false;
-    panel.open(resident.agent, new THREE.Color(resident.look.color));
+    panel.open(resident.agent, new THREE.Color(resident.look.color), 'about');
   } else if (formOpen) {
     formOpen = false;
     panel.close();
@@ -177,10 +178,13 @@ function select(resident) {
     const { agent, look, plot, character, label } = resident;
     sessionStorage.setItem(OPEN_KEY, agent.name);
     label.setAttribute('aria-pressed', 'true');
-    panel.open(agent, new THREE.Color(look.color));
+    // Opens on the run while there is something new in it.
+    const run = runs.latest(agent.name);
+    const news = run && (run.status === 'running' || resident.seen !== run.id);
+    panel.open(agent, new THREE.Color(look.color), news ? 'run' : 'about');
     character.greet();
     focusOn(resident);
-    showRun(runs.latest(agent.name));
+    showRun(run);
   } else {
     sessionStorage.removeItem(OPEN_KEY);
     panel.close();

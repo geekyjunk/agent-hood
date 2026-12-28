@@ -10,8 +10,66 @@ function readableOn(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.22 ? '#17282e' : '#ffffff';
 }
 
-export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved }) {
+/** The two sides of an open agent: who it is, and its latest run once it has one. */
+function createTabs(about, run, onPick) {
+  const root = el('div', 'tabs');
+  root.setAttribute('role', 'tablist');
+  const panes = { about, run };
+  const tabs = {};
+  let current;
+
+  function show(name) {
+    current = name;
+    for (const [key, tab] of Object.entries(tabs)) {
+      tab.setAttribute('aria-selected', key === name);
+      tab.tabIndex = key === name ? 0 : -1;
+      panes[key].hidden = key !== name;
+    }
+  }
+  function pick(name) {
+    show(name);
+    onPick();
+  }
+
+  for (const [key, pane] of Object.entries(panes)) {
+    const tab = el('button', '', 'About');
+    tab.type = 'button';
+    tab.id = `tab-${key}`;
+    pane.id = `pane-${key}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', pane.id);
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-labelledby', tab.id);
+    tab.addEventListener('click', () => pick(key));
+    tabs[key] = tab;
+    root.append(tab);
+  }
+  root.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    pick(current === 'about' ? 'run' : 'about');
+    tabs[current].focus();
+  });
+
+  return {
+    root,
+    show,
+    focus: () => tabs[current].focus({ preventScroll: true }),
+    current: () => current,
+    update(latest) {
+      root.hidden = !latest;
+      if (!latest) return;
+      const waiting = latest.questions.length > 0;
+      tabs.run.textContent = waiting ? 'Needs you' : latest.status === 'running' ? 'Current run' : 'Last run';
+      tabs.run.classList.toggle('needs-you', waiting);
+    },
+  };
+}
+
+export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, onTab }) {
   let taskView = null;
+  let tabs = null;
+  let runId = null;
 
   const section = (title, body) => {
     const node = el('section');
@@ -19,7 +77,7 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved })
     return node;
   };
 
-  function show(title, subtitle, color, body) {
+  function show(title, subtitle, color, ...body) {
     root.style.setProperty('--agent', `#${color.getHexString()}`);
     root.style.setProperty('--on-agent', readableOn(color.getHex()));
     const head = el('div', 'panel-head');
@@ -32,7 +90,7 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved })
       '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
     close.addEventListener('click', onClose);
     head.append(name, el('p', '', subtitle), close);
-    root.replaceChildren(head, body);
+    root.replaceChildren(head, ...body);
     root.inert = false;
     root.classList.add('open');
     return close;
@@ -74,7 +132,7 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved })
 
     /** Shows the form for a new agent, or for editing `agent`. */
     openForm(agent, color) {
-      taskView = null;
+      taskView = tabs = null;
       const { form, name } = createAgentForm(agent, { runs, onSaved, onCancel: onClose });
       const body = el('div', 'panel-body');
       body.append(form);
@@ -82,11 +140,12 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved })
       name.focus({ preventScroll: true });
     },
 
-    open(agent, color) {
+    /** Shows an agent, on its 'about' or its 'run' tab. */
+    open(agent, color, tab) {
       const body = el('div', 'panel-body');
       if (agent.does) body.append(section('What it does', el('p', '', agent.does)));
       taskView = createTaskView(agent, runs);
-      body.append(taskView.root);
+      body.append(taskView.form);
 
       const details = Object.entries({
         Model: agent.model,
@@ -105,15 +164,34 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved })
 
       if (agent.created) body.append(manage(agent));
 
-      show(agent.name, agent.role, color, body).focus({ preventScroll: true });
+      const runBody = el('div', 'panel-body');
+      runBody.append(taskView.report);
+      tabs = createTabs(body, runBody, onTab);
+      const latest = runs.latest(agent.name);
+      runId = latest?.id;
+      tabs.update(latest);
+      tabs.show(tab);
+
+      show(agent.name, agent.role, color, tabs.root, body, runBody).focus({ preventScroll: true });
     },
 
     updateRun(run) {
-      taskView?.update(run);
+      if (!tabs) return;
+      // Pressing Run disables the button, which drops the focus onto the page.
+      const { activeElement } = document;
+      const hadFocus = activeElement === document.body || taskView.form.contains(activeElement);
+      taskView.update(run);
+      tabs.update(run);
+      if (run.id === runId) return;
+      runId = run.id;
+      tabs.show('run');
+      if (hadFocus) tabs.focus();
     },
 
+    showsRun: () => tabs?.current() === 'run',
+
     close() {
-      taskView = null;
+      taskView = tabs = null;
       root.classList.remove('open');
       root.inert = true;
     },

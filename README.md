@@ -19,7 +19,7 @@ Agent Hood is a small 3D world where each of your AI agents has a character, a h
 
 ## Give an agent a task
 
-Click an agent, write a task, choose the folder it works in and what it may do, then press Run. The agent walks to its station and works while the panel shows each step.
+Click an agent, write a task, choose the folder it works in and what it may do, then press Run. The agent walks to its station and works while the panel shows each step. The run gets its own tab in the panel, next to the agent's details, and stays there as its last run.
 
 ![The Reviewer's panel, with a task ready to run](docs/agent.jpg)
 
