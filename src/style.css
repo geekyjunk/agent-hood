@@ -549,6 +549,42 @@ legend {
   vertical-align: top;
 }
 
+.talk {
+  display: grid;
+  gap: 12px;
+}
+
+.talk article {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--agent) 11%, white);
+}
+
+.talk h4 {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.talk .result {
+  margin-top: 8px;
+}
+
+.link {
+  justify-self: start;
+  padding: 0;
+  background: none;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:disabled {
+  opacity: 1;
+  text-decoration: none;
+}
+
 .refused {
   padding: 12px 16px;
   border-radius: 8px;

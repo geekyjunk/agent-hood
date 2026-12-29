@@ -31,6 +31,11 @@ const panel = createPanel(document.querySelector('#panel'), {
   onEdit: openForm,
   onSaved: (name) => reloadTo(name),
   onRemoved: () => reloadTo(null),
+  onOpenRun: (run) => {
+    select(residents.find((r) => r.agent.name === run.agent));
+    panel.showRun(run.id);
+    showRun(runs.latest(run.agent));
+  },
   onTab: () => showRun(runs.latest(selected.agent.name)),
 });
 
@@ -128,7 +133,10 @@ function showRun(run) {
 
   // The outcome stays on the label until someone opens the run to read it.
   if (resident === selected && !running && panel.showsRun()) resident.seen = run.id;
-  note.textContent = waiting ? 'needs you' : resident.seen === run.id ? '' : NOTES[run.status];
+  // A helper's outcome goes to the agent that asked, so it is not news for you.
+  const asked = running && run.asks.find((ask) => ask.status === 'waiting');
+  const old = resident.seen === run.id || (run.parentId && !running);
+  note.textContent = waiting ? 'needs you' : asked ? `asking ${asked.to}` : old ? '' : NOTES[run.status];
   label.dataset.status = run.status;
 
   if (resident === selected && isNew && running) focusOn(resident);

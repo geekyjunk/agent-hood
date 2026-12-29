@@ -1,3 +1,5 @@
+import DOMPurify from 'dompurify';
+import { marked } from 'marked';
 import * as THREE from 'three';
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -41,3 +43,14 @@ export function add(parent, geometry, color, x = 0, y = 0, z = 0) {
 export const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 export const ball = (r) => new THREE.SphereGeometry(r, 24, 16);
 export const tube = (top, bottom, h, sides = 24) => new THREE.CylinderGeometry(top, bottom, h, sides);
+
+/** An agent's answer as page content, with anything that could act or load from elsewhere taken out. */
+export function markdown(text) {
+  const content = DOMPurify.sanitize(marked.parse(text, { breaks: true }), {
+    FORBID_TAGS: ['img', 'picture', 'video', 'audio', 'svg', 'style', 'form', 'input', 'button'],
+    FORBID_ATTR: ['style', 'class', 'id'],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  for (const link of content.querySelectorAll('a')) Object.assign(link, { target: '_blank', rel: 'noreferrer' });
+  return content;
+}

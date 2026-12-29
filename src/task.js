@@ -1,7 +1,6 @@
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import { createQuestions } from './questions.js';
-import { el } from './util.js';
+import { createTalk } from './talk.js';
+import { el, markdown } from './util.js';
 
 export const ACCESS = {
   read: 'Look around, and ask me about the rest',
@@ -31,7 +30,7 @@ function duration(run) {
 const stepText = (step) => (step.kind === 'tool' ? [step.name, step.text].filter(Boolean).join(': ') : step.text);
 
 /** The form that gives an agent a task, and the report that shows how its latest run is going. */
-export function createTaskView(agent, runs) {
+export function createTaskView(agent, runs, onOpenRun) {
   const form = el('form');
   const task = el('textarea');
   task.rows = 4;
@@ -84,6 +83,12 @@ export function createTaskView(agent, runs) {
   const stop = el('button', 'secondary', 'Stop');
   stop.type = 'button';
   const brief = el('p', 'brief');
+  const picker = el('select');
+  const pick = field('Run', picker);
+  const asker = el('button', 'link');
+  asker.type = 'button';
+  asker.addEventListener('click', () => onOpenRun(runs.get(shown.parentId)));
+  const talk = createTalk(runs, onOpenRun);
   const now = el('p', 'now');
   const result = el('div', 'result');
   const refused = el('div', 'refused');
@@ -94,7 +99,7 @@ export function createTaskView(agent, runs) {
   const questions = createQuestions(agent.name, runs);
   const top = el('div', 'report-top');
   top.append(status, stop);
-  report.append(top, brief, questions.root, now, result, refused, history);
+  report.append(pick, top, asker, brief, questions.root, now, result, refused, talk.root, history);
 
   let shown = null;
   stop.addEventListener('click', () => {
@@ -105,32 +110,58 @@ export function createTaskView(agent, runs) {
     });
   });
 
-  function update(run) {
-    const running = run?.status === 'running';
-    form.hidden = running;
+  let viewing = null; // the id of an earlier run, or null to follow the latest
+  let listed = '';
+  function show(id) {
+    viewing = id === runs.latest(agent.name)?.id ? null : id;
+    update();
+  }
+  picker.addEventListener('change', () => show(picker.value));
+
+  function listRuns(list, run) {
+    pick.hidden = list.length < 2;
+    const ids = list.map((r) => r.id).join();
+    if (ids !== listed) {
+      listed = ids;
+      picker.replaceChildren(...list.toReversed().map((r, i) => {
+        const time = new Date(r.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const from = r.parentId ? `for ${r.chain.at(-2)}: ` : '';
+        return new Option(`${i ? time : `Latest, ${time}`}, ${from}${r.task.replace(/\s+/g, ' ').slice(0, 60)}`, r.id);
+      }));
+    }
+    picker.value = run.id;
+  }
+
+  function update() {
+    const list = runs.of(agent.name);
+    const run = list.find((r) => r.id === viewing) ?? list.at(-1);
+    form.hidden = list.at(-1)?.status === 'running';
     if (!run) return;
+    listRuns(list, run);
+    talk.update(run);
+    // An earlier run stays as it is while the latest one moves on.
+    if (run === shown) return;
+    const running = run.status === 'running';
     if (run.id !== shown?.id) {
       steps.replaceChildren();
       stop.disabled = false;
     }
     shown = run;
     const waiting = run.questions.length > 0;
+    const asked = running && run.asks.find((ask) => ask.status === 'waiting');
     questions.update(run);
     report.dataset.status = run.status;
-    status.textContent = waiting ? 'Waiting for you' : running ? STATUS.running : `${STATUS[run.status]} after ${duration(run)}`;
+    status.textContent = waiting ? 'Waiting for you' : asked ? `Waiting for ${asked.to}` : running ? STATUS.running : `${STATUS[run.status]} after ${duration(run)}`;
     stop.hidden = !running;
+    asker.hidden = !run.parentId;
+    asker.textContent = run.parentId ? `Asked by ${run.chain.at(-2)}` : '';
+    asker.disabled = !runs.get(run.parentId);
     brief.textContent = run.task;
-    now.hidden = !running || waiting;
+    now.hidden = !running || waiting || Boolean(asked);
     now.textContent = run.steps.length ? stepText(run.steps.at(-1)) : 'Starting up';
 
     result.hidden = running;
-    if (!running) {
-      result.innerHTML = DOMPurify.sanitize(marked.parse(run.result, { breaks: true }), {
-        FORBID_TAGS: ['img', 'picture', 'video', 'audio', 'svg', 'style', 'form', 'input', 'button'],
-        FORBID_ATTR: ['style', 'class', 'id'],
-      });
-      for (const link of result.querySelectorAll('a')) Object.assign(link, { target: '_blank', rel: 'noreferrer' });
-    }
+    if (!running) result.replaceChildren(markdown(run.result));
 
     refused.hidden = !run.refused.length;
     if (run.refused.length) {
@@ -144,6 +175,6 @@ export function createTaskView(agent, runs) {
     steps.replaceChildren(...run.steps.map((step) => el('li', step.kind, stepText(step))));
   }
 
-  update(runs.latest(agent.name));
-  return { form, report, update };
+  update();
+  return { form, report, update, show };
 }

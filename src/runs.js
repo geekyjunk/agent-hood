@@ -1,16 +1,16 @@
 /** Talks to the local server that runs the agents. */
 export function createRuns(onRun) {
-  const latest = new Map(); // agent name -> its latest run
+  const all = new Map(); // run id -> run
+  const of = (name) => [...all.values()].filter((run) => run.agent === name).sort((a, b) => a.startedAt - b.startedAt);
+  const latest = (name) => of(name).at(-1) ?? null;
   const state = { defaultFolder: '' };
 
   const events = new EventSource('/api/events');
   events.onmessage = ({ data }) => {
     const update = JSON.parse(data);
     if (update.defaultFolder) state.defaultFolder = update.defaultFolder;
-    for (const run of update.runs) {
-      latest.set(run.agent, run);
-      onRun(run);
-    }
+    for (const run of update.runs) all.set(run.id, run);
+    for (const run of update.runs) if (run === latest(run.agent)) onRun(run);
   };
 
   async function call(path, init) {
@@ -29,7 +29,10 @@ export function createRuns(onRun) {
     call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
   return {
-    latest: (name) => latest.get(name) ?? null,
+    latest,
+    /** An agent's runs, oldest first. */
+    of,
+    get: (id) => all.get(id) ?? null,
     defaultFolder: () => state.defaultFolder,
     start: (request) => post('run', request),
     stop: (id) => post('stop', { id }),

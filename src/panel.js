@@ -66,7 +66,7 @@ function createTabs(about, run, onPick) {
   };
 }
 
-export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, onTab }) {
+export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, onTab, onOpenRun }) {
   let taskView = null;
   let tabs = null;
   let runId = null;
@@ -144,7 +144,7 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, o
     open(agent, color, tab) {
       const body = el('div', 'panel-body');
       if (agent.does) body.append(section('What it does', el('p', '', agent.does)));
-      taskView = createTaskView(agent, runs);
+      taskView = createTaskView(agent, runs, onOpenRun);
       body.append(taskView.form);
 
       const details = Object.entries({
@@ -166,7 +166,11 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, o
 
       const runBody = el('div', 'panel-body');
       runBody.append(taskView.report);
-      tabs = createTabs(body, runBody, onTab);
+      tabs = createTabs(body, runBody, () => {
+        // "Needs you" always leads to the question, even from an earlier run.
+        if (runs.latest(agent.name)?.questions.length) taskView.show(null);
+        onTab();
+      });
       const latest = runs.latest(agent.name);
       runId = latest?.id;
       tabs.update(latest);
@@ -175,17 +179,26 @@ export function createPanel(root, { runs, onClose, onSaved, onEdit, onRemoved, o
       show(agent.name, agent.role, color, tabs.root, body, runBody).focus({ preventScroll: true });
     },
 
+    /** Takes in a change to the open agent's latest run. */
     updateRun(run) {
       if (!tabs) return;
       // Pressing Run disables the button, which drops the focus onto the page.
       const { activeElement } = document;
       const hadFocus = activeElement === document.body || taskView.form.contains(activeElement);
-      taskView.update(run);
+      taskView.update();
       tabs.update(run);
       if (run.id === runId) return;
       runId = run.id;
+      taskView.show(null);
       tabs.show('run');
       if (hadFocus) tabs.focus();
+    },
+
+    /** Shows one of the open agent's runs. */
+    showRun(id) {
+      taskView.show(id);
+      tabs.show('run');
+      tabs.focus();
     },
 
     showsRun: () => tabs?.current() === 'run',
