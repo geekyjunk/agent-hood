@@ -43,6 +43,8 @@ An agent that needs your approval stops and waves at you. You see exactly what i
 
 Every agent knows who else lives here and what they do. While it works on your task, it can ask a neighbour for help: Worker might have Reviewer check a fix, for example. The neighbour does the work as a run of its own, and its answer goes back to the agent that asked. The run tab shows what was asked and answered, with links between the two runs.
 
+You can watch it happen, too: the agent walks over to its neighbour's home, and speech bubbles show the start of the request and the answer. This is only animation, so it never slows a run down and uses no tokens. With reduced motion turned on, agents stay at home and only the bubbles appear.
+
 - A helper works in the same folder and never gets more access than the agent that asked. If the asker has tools taken away, its helpers ask you about anything that needs approval.
 - A task can make 5 requests, in chains of up to 2 helpers. An agent can't ask someone who is busy or already part of the task.
 - Stopping an agent also stops everyone helping it.
@@ -82,6 +84,7 @@ The comment at the top of `agents.js` lists every field, including colour, hat, 
 | `src/camera.js`, `src/panel.js` | Camera flights and the info panel |
 | `src/task.js`, `src/runs.js` | The task form, results and the link to the server |
 | `src/talk.js` | What an agent asked its neighbours, and their answers |
+| `src/visits.js` | Walking to a neighbour, and who says what when |
 | `src/questions.js` | Permission requests and questions from agents |
 | `src/agent-form.js` | The form for new agents |
 | `test/` | Tests for the neighbour rules, run with `npm test` |
