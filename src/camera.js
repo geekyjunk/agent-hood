@@ -16,6 +16,8 @@ export function createCameraRig(canvas, radius) {
 
   let flight = null;
   let returnTo = null;
+  let following = false; // until the user pans away
+  const aim = new THREE.Vector3(); // where the camera should be looking while it follows
   // How far the panel pushes the centre of the view, in pixels.
   const shift = new THREE.Vector2();
   const shiftGoal = new THREE.Vector2();
@@ -38,7 +40,10 @@ export function createCameraRig(canvas, radius) {
     flight = { t: 0, from: { position: camera.position.clone(), target: controls.target.clone() }, to: view };
   }
 
-  controls.addEventListener('start', () => (flight = null));
+  controls.addEventListener('start', () => {
+    if (flight) following = false;
+    flight = null;
+  });
 
   function resize(width, height) {
     camera.aspect = width / height;
@@ -63,19 +68,43 @@ export function createCameraRig(canvas, radius) {
 
     resize,
 
-    /** `position` is the agent's feet; `front` points from its home to the campfire. */
-    focus(position, front, height) {
+    get following() {
+      return following;
+    },
+
+    /** Moves along with the agent in view, by as much as it moved. */
+    follow(x, z) {
+      if (!following) return;
+      const views = [{ position: camera.position, target: controls.target }];
+      if (flight) views.push(flight.from, flight.to);
+      for (const point of views.flatMap((view) => [view.position, view.target])) {
+        point.x += x;
+        point.z += z;
+      }
+      aim.copy(controls.target);
+    },
+
+    /**
+     * `position` is the agent's feet; `front` points from its home to the campfire.
+     * `width` is how much must fit beside the panel, which takes a step back on a phone.
+     */
+    focus(position, front, height, width = 0) {
       returnTo ??= { position: camera.position.clone(), target: controls.target.clone() };
       const target = position.clone().setY(height * 0.5);
       const side = new THREE.Vector3(front.z, 0, -front.x);
-      const view = target.clone().addScaledVector(front, 9.5).addScaledVector(side, -2.6);
-      view.y += 2.3;
+      const offset = front.clone().multiplyScalar(9.5).addScaledVector(side, -2.6);
+      offset.y += 2.3;
+      const widthInView = 2 * offset.length() * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect - (shiftGoal.x * 2) / canvas.clientHeight);
+      const view = target.clone().addScaledVector(offset, Math.max(1, width / widthInView));
       flyTo({ position: view, target });
+      following = true;
+      aim.copy(controls.target);
     },
 
     release() {
       if (returnTo) flyTo(returnTo);
       returnTo = null;
+      following = false;
     },
 
     setInset(right, bottom) {
@@ -89,6 +118,7 @@ export function createCameraRig(canvas, radius) {
         camera.position.lerpVectors(flight.from.position, flight.to.position, k);
         controls.target.lerpVectors(flight.from.target, flight.to.target, k);
         if (flight.t === 1) flight = null;
+        aim.copy(controls.target);
       }
       const reach = Math.hypot(controls.target.x, controls.target.z);
       if (reach > radius) {
@@ -100,6 +130,7 @@ export function createCameraRig(canvas, radius) {
         controls.target.z *= 1 + pull;
       }
       controls.update();
+      if (controls.target.distanceTo(aim) > 0.05) following = false;
       if (!shift.equals(shiftGoal)) {
         shift.lerp(shiftGoal, calm ? 1 : Math.min(1, dt * 5));
         if (shift.distanceTo(shiftGoal) < 0.3) shift.copy(shiftGoal);

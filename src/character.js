@@ -164,6 +164,9 @@ export function createCharacter(look, random) {
   let state = 'idle';
   let timer = calm ? Infinity : 0.5 + random() * 2;
   let destination = null;
+  let route = []; // what is left of a walk to or from a neighbour
+  let pace = 0;
+  let talkFacing = null; // which way it faces while it talks
   let facing = 0;
   let stride = 0;
   let workTime = 0;
@@ -187,9 +190,47 @@ export function createCharacter(look, random) {
     }
   }
 
+  /** Moves towards a point in the plot, and says whether it got there. */
+  function stepTo(point, step) {
+    const dx = point.x - root.position.x;
+    const dz = point.z - root.position.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance <= step) return true;
+    facing = Math.atan2(dx, dz);
+    root.position.x += (dx / distance) * step;
+    root.position.z += (dz / distance) * step;
+    return false;
+  }
+
   return {
     root,
     height: (shape.head + 0.95) * 1.2,
+
+    get travelling() {
+      return state === 'travel';
+    },
+    get talking() {
+      return talkFacing !== null;
+    },
+
+    /** Walks through `points`, then stands there facing `finalFacing` until told otherwise. */
+    travel(points, finalFacing, speed) {
+      route = points.map((point) => ({ ...point }));
+      route.at(-1).facing = finalFacing;
+      pace = speed;
+      state = 'travel';
+    },
+
+    /** Back at its station after a visit, it picks up its own life again. */
+    settle() {
+      state = 'walk';
+      destination = WORK_SPOT;
+    },
+
+    /** Talks while facing `angle`; null ends it. */
+    talk(angle) {
+      talkFacing = angle;
+    },
 
     greet() {
       hop = calm ? 0 : 1;
@@ -206,6 +247,7 @@ export function createCharacter(look, random) {
     setBusy(value) {
       if (value === busy) return;
       busy = value;
+      if (state === 'travel' || state === 'visit') return;
       if (!busy) {
         state = 'idle';
         timer = calm ? Infinity : 1;
@@ -220,32 +262,38 @@ export function createCharacter(look, random) {
 
     /** `faceAngle` is the local direction of the camera, or null when it has no reason to look. */
     update(dt, time, faceAngle) {
-      const selected = faceAngle !== null && (!busy || waiting);
+      const away = state === 'travel' || state === 'visit';
+      const talking = talkFacing !== null && !waiting;
+      const selected = faceAngle !== null && (waiting || (!busy && !away && !talking));
       let walking = false;
 
       if (selected) {
         greeted += dt;
         root.rotation.y = turnTowards(root.rotation.y, faceAngle, calm ? 1 : dt * 7);
+      } else if (talking && state !== 'travel' && state !== 'walk') {
+        root.rotation.y = turnTowards(root.rotation.y, talkFacing, calm ? 1 : dt * 6);
       } else {
-        if (state === 'walk') {
-          const dx = destination.x - root.position.x;
-          const dz = destination.z - root.position.z;
-          const distance = Math.hypot(dx, dz);
-          const step = 1.25 * dt;
-          if (distance <= step) nextMove();
-          else {
-            walking = true;
-            facing = Math.atan2(dx, dz);
-            root.position.x += (dx / distance) * step;
-            root.position.z += (dz / distance) * step;
+        if (state === 'travel') {
+          walking = true;
+          if (stepTo(route[0], pace * dt)) {
+            const { facing: finalFacing } = route.shift();
+            if (!route.length) {
+              state = 'visit';
+              facing = finalFacing;
+            }
           }
+        } else if (state === 'walk') {
+          walking = !stepTo(destination, 1.25 * dt);
+          if (!walking) nextMove();
+        } else if (state === 'visit') {
+          // Stays put until the visit is over.
         } else if ((timer -= dt) <= 0) nextMove();
         root.rotation.y = turnTowards(root.rotation.y, facing, calm ? 1 : dt * 6);
       }
 
       if (calm) return;
 
-      stride += walking ? dt * 9 : 0;
+      stride += walking ? dt * (state === 'travel' ? 14 : 9) : 0;
       const swing = walking ? Math.sin(stride) : 0;
       feet.forEach((foot, i) => {
         const phase = i ? swing : -swing;
@@ -259,10 +307,11 @@ export function createCharacter(look, random) {
       body.scale.y = 1 + Math.sin(time * 2.2 + stride) * 0.012;
       body.rotation.z = swing * 0.05;
 
-      const working = state === 'work' && !selected;
+      const working = state === 'work' && !selected && !talking;
       if (working) workTime += dt;
       const ease = Math.min(1, dt * 14);
-      const rightAngle = working ? workMotion[look.prop](workTime) : -0.25 - swing * 0.35;
+      const gesture = talking ? Math.sin(time * 5) * 0.3 - 0.4 : 0;
+      const rightAngle = working ? workMotion[look.prop](workTime) : gesture - 0.25 - swing * 0.35;
       rightArm.rotation.x += (rightAngle - rightArm.rotation.x) * ease;
 
       // Wave on being selected, then relax.
@@ -271,8 +320,8 @@ export function createCharacter(look, random) {
       leftArm.rotation.z += (leftZ - leftArm.rotation.z) * ease;
       leftArm.rotation.x += (swing * 0.6 - leftArm.rotation.x) * ease;
 
-      head.rotation.y = state === 'idle' && !selected ? Math.sin(time * 0.9 + stride) * 0.45 : 0;
-      head.rotation.x = working ? 0.18 : 0;
+      head.rotation.y = state === 'idle' && !selected && !talking ? Math.sin(time * 0.9 + stride) * 0.45 : 0;
+      head.rotation.x = working ? 0.18 : talking ? Math.sin(time * 6.5) * 0.1 : 0;
 
       nextBlink -= dt;
       if (nextBlink < 0) nextBlink = 2 + random() * 3.5;

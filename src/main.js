@@ -9,6 +9,7 @@ import { createPanel } from './panel.js';
 import { agents } from './roster.js';
 import { createRuns } from './runs.js';
 import { calm, el, seeded } from './util.js';
+import { createVisits } from './visits.js';
 import { createWorld } from './world.js';
 
 const canvas = document.querySelector('#scene');
@@ -62,15 +63,28 @@ const residents = agents.map((agent, i) => {
   label.type = 'button';
   const note = el('span');
   label.append(note);
-  label.style.setProperty('--agent', look.color);
-  labels.append(label);
+  const bubble = el('p', 'bubble');
+  bubble.hidden = true;
+  const tag = el('div', 'tag');
+  tag.style.setProperty('--agent', look.color);
+  tag.append(bubble, label);
+  labels.append(tag);
 
-  const resident = { agent, look, plot, home, character, ring, label, note, seen: null };
+  const spot = layout.plots[i];
+  const resident = { agent, look, spot, plot, home, character, ring, tag, bubble, label, note, lift: 0, seen: null };
   plot.userData.resident = resident;
   label.addEventListener('click', () => select(resident));
   label.addEventListener('pointerenter', () => (hovered = resident));
   label.addEventListener('pointerleave', () => (hovered = null));
   return resident;
+});
+
+const visits = createVisits(residents, {
+  say({ bubble }, text) {
+    if (text) bubble.textContent = text;
+    bubble.hidden = !text;
+  },
+  onArrive: (resident) => resident === selected && rig.following && focusOn(resident),
 });
 
 // The open agent is remembered, so it is still open after a reload.
@@ -88,11 +102,21 @@ function updateInset() {
   rig.setInset(open && !sheet ? offsetWidth : 0, open && sheet ? offsetHeight : 0);
 }
 
-function focusOn({ agent, plot, character }) {
+const PAIR_WIDTH = 5.5; // room for two agents standing together
+
+function focusOn(resident) {
+  const { agent, character } = resident;
+  const yard = visits.yardOf(resident);
+  const visiting = yard && yard !== resident;
+  // An agent on a visit is seen from in front of its neighbour's home.
+  const { plot } = yard ?? resident;
   // A working agent is at its station, or on its way there.
-  if (runs.latest(agent.name)?.status === 'running') plot.localToWorld(point.set(WORK_SPOT.x, 0, WORK_SPOT.z));
-  else character.root.getWorldPosition(point).setY(0);
-  rig.focus(point, plot.position.clone().negate().normalize(), character.height);
+  const atStation = yard === resident && runs.latest(agent.name)?.status === 'running';
+  if (atStation || visiting) plot.localToWorld(point.set(WORK_SPOT.x, 0, WORK_SPOT.z));
+  if (visiting) point.lerp(character.root.getWorldPosition(new THREE.Vector3()), 0.5);
+  else if (!atStation) character.root.getWorldPosition(point);
+  point.setY(0);
+  rig.focus(point, plot.position.clone().negate().normalize(), character.height, visiting ? PAIR_WIDTH : 0);
 }
 
 const pageTitle = document.title;
@@ -124,7 +148,8 @@ function showRun(run) {
   resident.runId = run.id;
   const waiting = run.questions.length > 0;
   resident.waiting = waiting;
-  character.setBusy(running);
+  resident.running = running;
+  visits.track(run);
   character.setWaiting(waiting);
   label.classList.toggle('needs-you', waiting);
   showWaiting();
@@ -243,16 +268,48 @@ resize();
 addEventListener('resize', resize);
 select(residents.find((r) => r.agent.name === sessionStorage.getItem(OPEN_KEY)) ?? null);
 
-function placeLabel({ character, label }) {
-  character.root.getWorldPosition(point);
-  point.y += character.height;
-  point.project(rig.camera);
-  label.hidden = point.z > 1;
-  const x = ((point.x + 1) / 2) * innerWidth;
-  const y = ((1 - point.y) / 2) * innerHeight;
-  label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+/** Puts every name, and what its agent is saying, above the agent. */
+function placeTags(dt) {
+  for (const resident of residents) {
+    const { character, tag } = resident;
+    character.root.getWorldPosition(point);
+    point.y += character.height;
+    point.project(rig.camera);
+    tag.hidden = point.z > 1;
+    resident.inView = point.y > -1 && point.y < 2;
+    resident.x = ((point.x + 1) / 2) * innerWidth;
+    resident.y = ((1 - point.y) / 2) * innerHeight;
+    resident.liftGoal = 0;
+  }
+
+  // Agents standing together would cover each other's names, so one goes above
+  // the other: whoever is speaking, or else the visitor.
+  for (const [host, visitor] of visits.pairs()) {
+    const [upper, lower] = host.bubble.hidden ? [visitor, host] : [host, visitor];
+    if (upper.tag.hidden || lower.tag.hidden) continue;
+    const apart = Math.abs(upper.x - lower.x) > (upper.tag.offsetWidth + lower.tag.offsetWidth) / 2 + 6;
+    const top = lower.y - lower.tag.offsetHeight - 6;
+    if (!apart && upper.y - upper.tag.offsetHeight < lower.y) upper.liftGoal = Math.max(0, upper.y - top);
+  }
+
+  const sheet = innerWidth <= 720;
+  const right = innerWidth - (panel.root.classList.contains('open') && !sheet ? panel.root.offsetWidth : 0);
+  for (const resident of residents) {
+    const { tag, bubble } = resident;
+    let { x } = resident;
+    resident.lift += (resident.liftGoal - resident.lift) * (calm ? 1 : Math.min(1, dt * 9));
+    let y = resident.y - resident.lift;
+    // What an agent in view says stays in view too.
+    if (!bubble.hidden && resident.inView && x > 0 && x < right) {
+      const half = tag.offsetWidth / 2 + 12;
+      x = Math.max(half, Math.min(right - half, x));
+      y = Math.max(y, tag.offsetHeight + 12);
+    }
+    tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+  }
 }
 
+const before = new THREE.Vector3();
 let last = 0;
 let time = 0;
 renderer.setAnimationLoop((now) => {
@@ -260,9 +317,8 @@ renderer.setAnimationLoop((now) => {
   last = now;
   if (!calm) time += dt;
 
-  rig.update(dt);
-  rig.camera.updateMatrixWorld();
   world.update(time);
+  visits.update(dt);
 
   for (const resident of residents) {
     const { plot, home, character, ring, label } = resident;
@@ -273,15 +329,25 @@ renderer.setAnimationLoop((now) => {
       faceAngle = Math.atan2(eye.x - character.root.position.x, eye.z - character.root.position.z);
     }
     home.update(time);
+    character.setBusy(Boolean(resident.running) || visits.isHosting(resident));
+    before.copy(character.root.position);
+    const travelling = character.travelling;
     character.update(dt, time, faceAngle);
+    if (isSelected && travelling) {
+      point.copy(character.root.position).sub(before).applyQuaternion(plot.quaternion);
+      rig.follow(point.x, point.z);
+    }
 
     ring.visible = isSelected || resident === hovered;
     ring.position.set(character.root.position.x, 0.12, character.root.position.z);
     ring.scale.setScalar(isSelected ? 1 + Math.sin(time * 3) * 0.05 : 0.9);
     ring.material.opacity = isSelected ? 1 : 0.6;
     label.classList.toggle('hover', resident === hovered);
-    placeLabel(resident);
   }
+
+  rig.update(dt);
+  rig.camera.updateMatrixWorld();
+  placeTags(dt);
 
   renderer.render(scene, rig.camera);
 });
