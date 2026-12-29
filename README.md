@@ -19,7 +19,7 @@ Agent Hood is a small 3D world where each of your AI agents has a character, a h
 
 ## Give an agent a task
 
-Click an agent, write a task, choose the folder it works in and what it may do, then press Run. The agent walks to its station and works while the panel shows each step. The run gets its own tab in the panel, next to the agent's details, and stays there as its last run.
+Click an agent, write a task, choose the folder it works in and what it may do, then press Run. The agent walks to its station and works while the panel shows each step. The run gets its own tab in the panel, next to the agent's details, and stays there as its last run. Once there are several, you can go back to earlier ones.
 
 ![The Reviewer's panel, with a task ready to run](docs/agent.jpg)
 
@@ -29,7 +29,7 @@ Click an agent, write a task, choose the folder it works in and what it may do, 
 | Edit files, and ask me about the rest | File edits in the folder go ahead, and so do simple file commands there such as `touch`, `mv` and `rm` |
 | Work alone, with automatic safety checks | Claude Code's auto mode decides, and can refuse things |
 
-Several agents can work at once. Runs continue if you close the panel or reload the page. They end, and their results are lost, when the server stops.
+Several agents can work at once. Runs continue if you close the panel or reload the page. They end, and their results are lost, when the server stops. The last 10 runs of each agent are kept until then.
 
 ## Answer when it asks
 
@@ -38,6 +38,15 @@ An agent that needs your approval stops and waves at you. You see exactly what i
 !["Worker wants to run this command", with buttons to allow or deny it](docs/permission.jpg)
 
 "Allow for this run" is forgotten when the run ends. Your Claude Code settings are never changed.
+
+## Neighbours help each other
+
+Every agent knows who else lives here and what they do. While it works on your task, it can ask a neighbour for help: Worker might have Reviewer check a fix, for example. The neighbour does the work as a run of its own, and its answer goes back to the agent that asked. The run tab shows what was asked and answered, with links between the two runs.
+
+- A helper works in the same folder and never gets more access than the agent that asked. If the asker has tools taken away, its helpers ask you about anything that needs approval.
+- A task can make 5 requests, in chains of up to 2 helpers. An agent can't ask someone who is busy or already part of the task.
+- Stopping an agent also stops everyone helping it.
+- Each helper is a full Claude Code run, so tasks that use helpers use more of your plan.
 
 ## Create your own agents
 
@@ -66,13 +75,16 @@ The comment at the top of `agents.js` lists every field, including colour, hat, 
 | --- | --- |
 | `agents.js`, `created-agents.json` | The agents |
 | `server/` | Starts the agents, streams their progress and saves new ones |
+| `server/town.js`, `server/mcp.js` | The rules for asking neighbours, and the tool agents ask with |
 | `src/main.js` | Selection, picking and the render loop |
 | `src/world.js`, `src/layout.js` | The island, and who lives where |
 | `src/character.js`, `src/homes.js` | How agents and their homes look and move |
 | `src/camera.js`, `src/panel.js` | Camera flights and the info panel |
 | `src/task.js`, `src/runs.js` | The task form, results and the link to the server |
+| `src/talk.js` | What an agent asked its neighbours, and their answers |
 | `src/questions.js` | Permission requests and questions from agents |
 | `src/agent-form.js` | The form for new agents |
+| `test/` | Tests for the neighbour rules, run with `npm test` |
 
 ## Run it locally
 
