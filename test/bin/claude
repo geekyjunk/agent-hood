@@ -1,0 +1,17 @@
+#!/usr/bin/env node
+// Stands in for Claude Code in the tests. It says who it is, then answers with
+// its task, or keeps working if the task says "wait".
+import { createInterface } from 'node:readline';
+
+const send = (message) => console.log(JSON.stringify(message));
+const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { type, message } = JSON.parse(line);
+  if (type !== 'user') return;
+  const facts = { token: process.env.AGENT_HOOD_TOKEN, mode: arg('--permission-mode'), prompt: Object.values(JSON.parse(arg('--agents')))[0].prompt };
+  send({ type: 'assistant', message: { content: [{ type: 'text', text: JSON.stringify(facts) }] } });
+  if (message.content.includes('crash')) process.exit(3);
+  if (message.content.includes('wait')) return;
+  send({ type: 'result', result: `Answer to: ${message.content}` });
+});

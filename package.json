@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "node --test"
   },
   "dependencies": {
     "@fontsource-variable/gabarito": "^6.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "dompurify": "^3.5.2",
     "marked": "^18.4.4",
     "three": "^0.188.0"

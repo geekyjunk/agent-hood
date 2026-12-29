@@ -3,11 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { ASK_TOOL, checkRequest, helperAccess, introduce } from './town.js';
 
 // What each access level means to Claude Code. Anything it would ask about is
 // passed on to the page, and the agent waits for the answer.
 const PERMISSION_MODES = { read: 'manual', edit: 'acceptEdits', full: 'auto' };
 const MAX_STEPS = 400;
+const TOWN_TIMEOUT = 2 * 60 * 60 * 1000; // how long an agent may wait for a neighbour
+const MAX_RUNS = 10; // kept for each agent
 
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent';
 
@@ -26,6 +29,7 @@ function resolveFolder(input) {
 }
 
 function describeTool({ name, input = {} }, folder) {
+  if (name === ASK_TOOL) return { kind: 'tool', name: `Ask ${input.name ?? 'a neighbour'}`, text: String(input.request ?? '').slice(0, 400) };
   const detail = input.skill ?? input.file_path ?? input.path ?? input.command ?? input.pattern ?? input.url ?? input.query ?? input.description ?? '';
   return { kind: 'tool', name, text: String(detail).replaceAll(`${folder}/`, '').slice(0, 400) };
 }
@@ -48,21 +52,40 @@ function rememberable(suggestions = []) {
  * Claude Code loads an agent file's `skills` only for subagents, not for an
  * agent run directly as it is here, so the agent is told to load them itself.
  */
-function defineAgent(agent) {
+function defineAgent(agent, introduction) {
   const definition = { description: agent.does || agent.role || agent.name, prompt: agent.systemPrompt.trim() };
   for (const key of ['model', 'tools', 'disallowedTools']) if (agent[key]) definition[key] = agent[key];
   if (agent.skills?.length) {
     definition.prompt += `\n\nBefore you start, load each of these skills with the Skill tool and follow it where it applies: ${agent.skills.join(', ')}. If one cannot be loaded, carry on without it and say so in your final answer.`;
     if (definition.tools && !definition.tools.includes('Skill')) definition.tools = [...definition.tools, 'Skill'];
   }
+  if (introduction) {
+    definition.prompt += introduction;
+    if (definition.tools) definition.tools = [...definition.tools, ASK_TOOL];
+  }
   return definition;
 }
 
-/** Starts agents through the `claude` command and keeps track of their runs. */
-export function createRunner(notify) {
-  const runs = new Map(); // agent name -> its latest run
+/**
+ * Starts agents through the `claude` command and keeps track of their runs.
+ * `loadAgents` gives the current agents, and `townUrl` is where a running agent
+ * can reach its neighbours.
+ */
+export function createRunner(notify, { loadAgents, townUrl }) {
+  const runs = new Map(); // run id -> run, oldest first
+  const tokens = new Map(); // token -> the run that holds it, while it is running
+  const helped = new Map(); // helper's run id -> tells the asker it has ended
   const children = new Map(); // run id -> process
   const pending = new Map(); // question id -> what is needed to answer it
+
+  const latest = (name) => [...runs.values()].findLast((run) => run.agent === name);
+  const isRunning = (name) => latest(name)?.status === 'running';
+
+  function keep(run) {
+    runs.set(run.id, run);
+    const old = [...runs.values()].filter((r) => r.agent === run.agent).slice(0, -MAX_RUNS);
+    for (const { id } of old) runs.delete(id);
+  }
 
   function finish(run, status, result) {
     if (run.status !== 'running') return;
@@ -71,7 +94,22 @@ export function createRunner(notify) {
     run.endedAt = Date.now();
     for (const { id } of run.questions) pending.delete(id);
     run.questions = [];
+    for (const [token, holder] of tokens) if (holder === run) tokens.delete(token);
     notify(run);
+    helped.get(run.id)?.();
+    helped.delete(run.id);
+    // Nobody is left to use what its helpers are still doing.
+    for (const other of runs.values()) {
+      if (other.parentId === run.id) stopRun(other, `Stopped because ${run.agent} is no longer waiting for it.`);
+    }
+  }
+
+  function stopRun(run, reason) {
+    const child = children.get(run.id);
+    if (!child || run.status !== 'running') return;
+    child.kill('SIGTERM');
+    setTimeout(() => children.has(run.id) && child.kill('SIGKILL'), 5000).unref();
+    finish(run, 'stopped', `${reason} Anything it had already changed is still there.`);
   }
 
   const write = (child, message) => child.stdin.writable && child.stdin.write(`${JSON.stringify(message)}\n`);
@@ -123,78 +161,135 @@ export function createRunner(notify) {
     }
   }
 
+  /** `parent` is the run that asked for this one, if an agent did. */
+  function start(agents, { agent: name, task, folder, access }, parent) {
+    const agent = agents.find((a) => a.name === name);
+    if (!agent) throw new Error('That agent does not live here any more.');
+    if (!agent.systemPrompt?.trim()) throw new Error(`${agent.name} needs a system prompt before it can run.`);
+    if (typeof task !== 'string' || !task.trim()) throw new Error('Write a task first.');
+    if (!Object.hasOwn(PERMISSION_MODES, access)) throw new Error('Choose what the agent may do.');
+    if (isRunning(agent.name)) throw new Error(`${agent.name} is already working.`);
+
+    const id = slug(agent.name);
+    const runId = randomUUID();
+    const chain = [...(parent?.chain ?? []), agent.name];
+    const introduction = introduce(chain, agents);
+
+    const run = {
+      id: runId,
+      parentId: parent?.id ?? null,
+      rootId: parent?.rootId ?? runId,
+      chain,
+      asks: [], // what it asked its neighbours
+      requests: 0, // how many requests its whole task has made, if you gave it the task
+      agent: agent.name,
+      task: task.trim(),
+      folder: resolveFolder(folder),
+      access,
+      status: 'running',
+      steps: [],
+      refused: [],
+      questions: [],
+      result: '',
+      startedAt: Date.now(),
+      endedAt: null,
+    };
+
+    const env = { ...cleanEnv() };
+    const town = [];
+    if (introduction) {
+      const token = randomUUID();
+      tokens.set(token, run);
+      // The token stays out of the arguments, which every process on the computer can read.
+      env.AGENT_HOOD_TOKEN = token;
+      env.MCP_TOOL_TIMEOUT = String(TOWN_TIMEOUT);
+      const headers = { Authorization: 'Bearer ${AGENT_HOOD_TOKEN}' };
+      town.push('--mcp-config', JSON.stringify({ mcpServers: { town: { type: 'http', url: townUrl(), headers } } }));
+      town.push('--allowedTools', ASK_TOOL);
+    }
+
+    const child = spawn(
+      'claude',
+      [
+        '--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
+        '--agents', JSON.stringify({ [id]: defineAgent(agent, introduction) }), '--agent', id,
+        '--permission-mode', PERMISSION_MODES[access], '--permission-prompt-tool', 'stdio', ...town,
+      ],
+      { cwd: run.folder, env, stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+    keep(run);
+    children.set(run.id, child);
+
+    let buffer = '';
+    let errors = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        handle(run, child, message);
+      }
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => (errors = (errors + chunk).slice(-2000)));
+    child.on('error', (error) => {
+      children.delete(run.id);
+      finish(run, 'failed', error.code === 'ENOENT'
+        ? 'The `claude` command was not found. Install Claude Code, then restart agent-hood.'
+        : error.message);
+    });
+    child.on('close', (code) => {
+      children.delete(run.id);
+      finish(run, 'failed', errors.trim() || `Claude Code exited without a result (code ${code}).`);
+    });
+    child.stdin.on('error', () => {}); // It can exit before reading the task; 'close' reports why.
+    write(child, { type: 'control_request', request_id: 'start', request: { subtype: 'initialize' } });
+    const from = parent ? `Your neighbour ${parent.agent} asks for your help. Your final answer goes back to them.\n\n` : '';
+    write(child, { type: 'user', message: { role: 'user', content: from + run.task } });
+
+    notify(run);
+    return run;
+  }
+
   return {
     list: () => [...runs.values()],
+    start,
+    isRunning,
+    knows: (token) => tokens.has(token),
 
-    start(agent, { task, folder, access }) {
-      if (!agent) throw new Error('That agent does not live here any more.');
-      if (!agent.systemPrompt?.trim()) throw new Error(`${agent.name} needs a system prompt before it can run.`);
-      if (typeof task !== 'string' || !task.trim()) throw new Error('Write a task first.');
-      if (!Object.hasOwn(PERMISSION_MODES, access)) throw new Error('Choose what the agent may do.');
-      if (runs.get(agent.name)?.status === 'running') throw new Error(`${agent.name} is already working.`);
+    /** Runs a neighbour for the agent holding `token`, and gives back its answer. */
+    async ask(token, { name, request }, signal) {
+      const agents = await loadAgents();
+      const run = tokens.get(token);
+      if (!run || signal?.aborted) throw new Error('Your run has ended.');
+      const root = runs.get(run.rootId);
+      const helper = checkRequest({ run, root, agents, name, request, isBusy: isRunning });
+      const asker = agents.find((a) => a.name === run.agent);
+      if (!asker) throw new Error('You do not live here any more.');
 
-      const id = slug(agent.name);
-
-      const run = {
-        id: randomUUID(),
-        agent: agent.name,
-        task: task.trim(),
-        folder: resolveFolder(folder),
-        access,
-        status: 'running',
-        steps: [],
-        refused: [],
-        questions: [],
-        result: '',
-        startedAt: Date.now(),
-        endedAt: null,
-      };
-
-      const child = spawn(
-        'claude',
-        [
-          '--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',
-          '--agents', JSON.stringify({ [id]: defineAgent(agent) }), '--agent', id,
-          '--permission-mode', PERMISSION_MODES[access], '--permission-prompt-tool', 'stdio',
-        ],
-        { cwd: run.folder, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] },
-      );
-      runs.set(agent.name, run);
-      children.set(run.id, child);
-
-      let buffer = '';
-      let errors = '';
-      child.stdout.setEncoding('utf8').on('data', (chunk) => {
-        buffer += chunk;
-        const lines = buffer.split('\n');
-        buffer = lines.pop();
-        for (const line of lines) {
-          let message;
-          try {
-            message = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          handle(run, child, message);
-        }
-      });
-      child.stderr.setEncoding('utf8').on('data', (chunk) => (errors = (errors + chunk).slice(-2000)));
-      child.on('error', (error) => {
-        children.delete(run.id);
-        finish(run, 'failed', error.code === 'ENOENT'
-          ? 'The `claude` command was not found. Install Claude Code, then restart agent-hood.'
-          : error.message);
-      });
-      child.on('close', (code) => {
-        children.delete(run.id);
-        finish(run, 'failed', errors.trim() || `Claude Code exited without a result (code ${code}).`);
-      });
-      child.stdin.on('error', () => {}); // It can exit before reading the task; 'close' reports why.
-      write(child, { type: 'control_request', request_id: 'start', request: { subtype: 'initialize' } });
-      write(child, { type: 'user', message: { role: 'user', content: run.task } });
-
+      const access = helperAccess(helper, asker, run);
+      const helperRun = start(agents, { agent: helper.name, task: request, folder: run.folder, access }, run);
+      root.requests++;
+      const ask = { id: helperRun.id, to: helper.name, request: helperRun.task, status: 'waiting', reply: '' };
+      run.asks.push(ask);
       notify(run);
-      return run;
+
+      const giveUp = () => stopRun(helperRun, `Stopped because ${run.agent} is no longer waiting for it.`);
+      signal?.addEventListener('abort', giveUp);
+      if (helperRun.status === 'running') await new Promise((resolve) => helped.set(helperRun.id, resolve));
+      signal?.removeEventListener('abort', giveUp);
+
+      ask.status = helperRun.status;
+      ask.reply = helperRun.result;
+      notify(run);
+      if (helperRun.status === 'done') return helperRun.result;
+      if (helperRun.status === 'stopped') throw new Error(`The user stopped ${helper.name} before it finished. Carry on without them.`);
+      throw new Error(`${helper.name} could not finish: ${helperRun.result}`);
     },
 
     /** `decision` is 'once', 'run' (until this run ends) or 'deny'. */
@@ -214,22 +309,16 @@ export function createRunner(notify) {
     },
 
     stop(id) {
-      const child = children.get(id);
-      if (!child) return;
-      const run = [...runs.values()].find((r) => r.id === id);
-      child.kill('SIGTERM');
-      setTimeout(() => children.has(id) && child.kill('SIGKILL'), 5000).unref();
-      finish(run, 'stopped', 'You stopped this run. Anything it had already changed is still there.');
+      const run = runs.get(id);
+      if (run) stopRun(run, 'You stopped this run.');
     },
 
-    isRunning: (name) => runs.get(name)?.status === 'running',
-
-    /** Keeps an agent's last run with it when it is renamed; null forgets it. */
+    /** Keeps an agent's runs with it when it is renamed; null forgets them. */
     rename(from, to) {
-      const run = runs.get(from);
-      if (!run || from === to) return;
-      runs.delete(from);
-      if (to) runs.set(to, Object.assign(run, { agent: to }));
+      for (const run of [...runs.values()].filter((r) => r.agent === from)) {
+        if (to) run.agent = to;
+        else runs.delete(run.id);
+      }
     },
 
     stopAll() {

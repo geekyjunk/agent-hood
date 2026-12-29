@@ -1,9 +1,14 @@
 import path from 'node:path';
+import { createTownEntrance } from './mcp.js';
 import { readOptions } from './options.js';
 import { cleanEnv, createRunner } from './runner.js';
 import { createStore } from './store.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/** From this computer, to this computer by name, so no other device or website name gets in. */
+const isLocal = (req) =>
+  LOOPBACK.has(req.socket.remoteAddress) && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host ?? '');
 
 /**
  * This API can run commands on the computer, so only agent-hood's own page, on
@@ -11,8 +16,7 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  */
 function isTrusted(req) {
   const { host = '', origin } = req.headers;
-  if (!LOOPBACK.has(req.socket.remoteAddress)) return false;
-  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
+  if (!isLocal(req)) return false;
   if (origin ? origin !== `http://${host}` : req.method !== 'GET') return false;
   return req.method === 'GET' || req.headers['content-type'] === 'application/json';
 }
@@ -34,7 +38,13 @@ export function colonyServer() {
     configureServer(server) {
       const listeners = new Set();
       const send = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-      const runner = createRunner((run) => listeners.forEach((res) => send(res, { runs: [run] })));
+      // Read fresh each time, so edits to an agent apply to the next run.
+      const loadAgents = async () => (await server.ssrLoadModule('/src/roster.js')).agents;
+      const runner = createRunner((run) => listeners.forEach((res) => send(res, { runs: [run] })), {
+        loadAgents,
+        townUrl: () => `http://localhost:${server.httpServer.address().port}/mcp`,
+      });
+      const enterTown = createTownEntrance(runner);
 
       const store = createStore(path.join(server.config.root, 'created-agents.json'));
       const mustBeIdle = (name) => {
@@ -43,6 +53,11 @@ export function colonyServer() {
 
       server.httpServer?.on('close', runner.stopAll);
       process.on('exit', runner.stopAll);
+
+      server.middlewares.use('/mcp', (req, res, next) => {
+        if (!isLocal(req)) return res.writeHead(403).end();
+        enterTown(req, res).catch(next);
+      });
 
       server.middlewares.use('/api', async (req, res) => {
         const reply = (status, data) => {
@@ -62,9 +77,7 @@ export function colonyServer() {
         try {
           if (route === 'POST /run') {
             const body = await readJson(req);
-            // Read fresh each time, so edits to an agent apply to the next run.
-            const { agents } = await server.ssrLoadModule('/src/roster.js');
-            return reply(200, runner.start(agents.find((a) => a.name === body.agent), body));
+            return reply(200, runner.start(await loadAgents(), body));
           }
           if (route === 'POST /answer') {
             runner.answer(await readJson(req));
