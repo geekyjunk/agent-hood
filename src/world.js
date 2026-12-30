@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { add, ball, box, mat, seeded, tube } from './util.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { add, ball, box, fuse, mat, seeded, tube } from './util.js';
 
 const HORIZON = '#d8eef0';
 const SEA_LEVEL = -0.75;
@@ -138,6 +139,7 @@ function createCampfire() {
     const seat = add(group, tube(0.3, 0.3, 1.9, 14), '#a8734c', Math.sin(a) * 2.5, 0.28, Math.cos(a) * 2.5);
     seat.rotation.set(0, a, Math.PI / 2);
   }
+  fuse(group);
   const flames = [['#f4682c', 0.42, 1.1], ['#ffc53d', 0.26, 0.75]].map(([color, r, h]) => {
     const geometry = new THREE.ConeGeometry(r, h, 12);
     geometry.translate(0, h / 2, 0);
@@ -149,23 +151,60 @@ function createCampfire() {
   return { group, flames };
 }
 
-function createTree(random) {
-  const tree = new THREE.Group();
-  if (random() < 0.45) {
+const treeKinds = {
+  pine(tree) {
     add(tree, tube(0.14, 0.2, 0.9, 8), '#8a5a3b', 0, 0.45, 0);
     for (let i = 0; i < 3; i++) {
       add(tree, new THREE.ConeGeometry(1.05 - i * 0.25, 1.35, 14), '#43835a', 0, 1.35 + i * 0.75, 0);
     }
-  } else {
-    const leaf = random() < 0.5 ? '#6ba04b' : '#5a9450';
-    add(tree, tube(0.15, 0.22, 1.4, 8), '#8a5a3b', 0, 0.7, 0);
-    add(tree, ball(0.95), leaf, 0, 2.1, 0);
-    add(tree, ball(0.65), leaf, 0.6, 1.75, 0.25);
-    add(tree, ball(0.6), leaf, -0.55, 1.8, -0.2);
-  }
-  tree.scale.setScalar(0.8 + random() * 0.55);
-  tree.rotation.y = random() * Math.PI * 2;
-  return tree;
+  },
+  light: (tree) => leafyTree(tree, '#6ba04b'),
+  dark: (tree) => leafyTree(tree, '#5a9450'),
+};
+
+function leafyTree(tree, leaf) {
+  add(tree, tube(0.15, 0.22, 1.4, 8), '#8a5a3b', 0, 0.7, 0);
+  add(tree, ball(0.95), leaf, 0, 2.1, 0);
+  add(tree, ball(0.65), leaf, 0.6, 1.75, 0.25);
+  add(tree, ball(0.6), leaf, -0.55, 1.8, -0.2);
+}
+
+const pickTree = (random) => ({
+  kind: random() < 0.45 ? 'pine' : random() < 0.5 ? 'light' : 'dark',
+  size: 0.8 + random() * 0.55,
+  turn: random() * Math.PI * 2,
+});
+
+/** Draws all trees of a kind together, and lets each sway on its own. */
+function createTrees(trees) {
+  const group = new THREE.Group();
+  const dummy = new THREE.Object3D();
+  const kinds = Object.entries(treeKinds).map(([kind, build]) => {
+    const model = new THREE.Group();
+    build(model);
+    const { geometry, material } = fuse(model);
+    const members = trees.flatMap((tree, i) => (tree.kind === kind ? [{ ...tree, phase: i * 1.7 }] : []));
+    const mesh = new THREE.InstancedMesh(geometry, material, members.length);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false; // they stand all over the island
+    group.add(mesh);
+    return { mesh, members };
+  });
+  return {
+    group,
+    sway(time) {
+      for (const { mesh, members } of kinds) {
+        members.forEach(({ x, z, size, turn, phase }, i) => {
+          dummy.position.set(x, 0, z);
+          dummy.scale.setScalar(size);
+          dummy.rotation.set(0, turn, Math.sin(time * 1.1 + phase) * 0.022);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    },
+  };
 }
 
 function createBird() {
@@ -192,6 +231,7 @@ function createBoat() {
   const sail = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(1.35, 0), new THREE.Vector2(0, 2.1)]);
   const cloth = new THREE.MeshStandardMaterial({ color: '#ffffff', side: THREE.DoubleSide });
   add(boat, new THREE.ShapeGeometry(sail), cloth, 0, 0.75, 0.12).rotation.y = Math.PI / 2;
+  fuse(boat);
   return boat;
 }
 
@@ -261,12 +301,11 @@ export function createWorld(scene, { plots, radius }) {
 
   const trees = [];
   scatter(Math.round(radius * 1.7), 4.4, (x, z) => {
-    if (trees.some((t) => Math.hypot(t.position.x - x, t.position.z - z) < 1.7)) return;
-    const tree = createTree(random);
-    tree.position.set(x, 0, z);
-    scene.add(tree);
-    trees.push(tree);
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 1.7)) return;
+    trees.push({ x, z, ...pickTree(random) });
   });
+  const forest = createTrees(trees);
+  scene.add(forest.group);
 
   const flowers = [];
   scatter(Math.round(radius * 9), 1.2, (x, z) => {
@@ -285,19 +324,26 @@ export function createWorld(scene, { plots, radius }) {
   });
   scene.add(flowerMesh);
 
-  const clouds = Array.from({ length: 9 }, (_, i) => {
-    const cloud = new THREE.Group();
-    const material = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#cfe6ee', emissiveIntensity: 0.35 });
-    for (let j = 0; j < 4; j++) {
-      const puff = new THREE.Mesh(ball(1.6 + random() * 1.4), material);
-      puff.position.set((j - 1.5) * 2.2, random() * 0.8, random() * 1.5);
-      puff.scale.y = 0.65;
-      cloud.add(puff);
-    }
-    cloud.userData = { angle: (i / 9) * Math.PI * 2 + random() * 0.4, distance: radius * (4 + random() * 1.5), y: 9 + random() * 12 };
-    scene.add(cloud);
-    return cloud;
-  });
+  // The clouds drift around the island together, as one shape.
+  const puffs = [];
+  for (let i = 0; i < 9; i++) {
+    const cloud = new THREE.Object3D();
+    const shapes = Array.from({ length: 4 }, (_, j) => {
+      const puff = ball(1.6 + random() * 1.4);
+      return puff.scale(1, 0.65, 1).translate((j - 1.5) * 2.2, random() * 0.8, random() * 1.5);
+    });
+    const angle = (i / 9) * Math.PI * 2 + random() * 0.4;
+    const distance = radius * (4 + random() * 1.5);
+    cloud.position.set(Math.sin(angle) * distance, 9 + random() * 12, Math.cos(angle) * distance);
+    cloud.rotation.y = angle;
+    cloud.updateMatrix();
+    puffs.push(...shapes.map((puff) => puff.applyMatrix4(cloud.matrix)));
+  }
+  const clouds = new THREE.Mesh(
+    mergeGeometries(puffs),
+    new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#cfe6ee', emissiveIntensity: 0.35 }),
+  );
+  scene.add(clouds);
 
   const birds = Array.from({ length: 5 }, (_, i) => {
     const b = createBird();
@@ -315,15 +361,8 @@ export function createWorld(scene, { plots, radius }) {
         flame.scale.y = 1 + Math.sin(time * 9 + i * 2) * 0.14 + Math.sin(time * 15.7) * 0.08;
         flame.rotation.z = Math.sin(time * 6 + i) * 0.08;
       });
-      trees.forEach((tree, i) => {
-        tree.rotation.z = Math.sin(time * 1.1 + i * 1.7) * 0.022;
-      });
-      for (const cloud of clouds) {
-        const { angle, distance, y } = cloud.userData;
-        const a = angle + time * 0.004;
-        cloud.position.set(Math.sin(a) * distance, y, Math.cos(a) * distance);
-        cloud.rotation.y = a;
-      }
+      forest.sway(time);
+      clouds.rotation.y = time * 0.004;
       for (const { bird, wings, phase, reach, y } of birds) {
         const a = time * 0.16 + phase;
         bird.position.set(Math.sin(a) * reach, y + Math.sin(time * 0.7 + phase * 9) * 0.6, Math.cos(a) * reach);

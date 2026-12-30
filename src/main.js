@@ -160,7 +160,7 @@ function showRun(run) {
   if (resident === selected && !running && panel.showsRun()) resident.seen = run.id;
   // A helper's outcome goes to the agent that asked, so it is not news for you.
   const asked = running && run.asks.find((ask) => ask.status === 'waiting');
-  const old = resident.seen === run.id || (run.parentId && !running);
+  const old = run.past || resident.seen === run.id || (run.parentId && !running);
   note.textContent = waiting ? 'needs you' : asked ? `asking ${asked.to}` : old ? '' : NOTES[run.status];
   label.dataset.status = run.status;
 
@@ -213,7 +213,7 @@ function select(resident) {
     label.setAttribute('aria-pressed', 'true');
     // Opens on the run while there is something new in it.
     const run = runs.latest(agent.name);
-    const news = run && (run.status === 'running' || resident.seen !== run.id);
+    const news = run && !run.past && (run.status === 'running' || resident.seen !== run.id);
     panel.open(agent, new THREE.Color(look.color), news ? 'run' : 'about');
     character.greet();
     focusOn(resident);
@@ -258,6 +258,33 @@ addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closePanel();
 });
 
+const CLAUDE_HELP = {
+  missing: 'Claude Code is not installed, or Agent Hood cannot find it. Agents need it to run.',
+  'signed-out': 'Claude Code is not signed in. Run "claude" in a terminal and sign in, so agents can run.',
+};
+const notice = document.querySelector('#notice');
+
+/** Says what to do if agents cannot run on this computer. */
+async function checkClaude() {
+  const { state } = await runs.claude().catch(() => ({}));
+  const help = CLAUDE_HELP[state];
+  notice.replaceChildren();
+  if (!help) return;
+  const again = el('button', 'secondary', 'Check again');
+  again.type = 'button';
+  again.addEventListener('click', () => {
+    again.disabled = true;
+    checkClaude();
+  });
+  notice.append(el('p', '', help), again);
+  if (state === 'missing') {
+    const guide = el('a', '', 'How to install it');
+    Object.assign(guide, { href: 'https://code.claude.com/docs/en/setup', target: '_blank', rel: 'noreferrer' });
+    notice.append(guide);
+  }
+}
+checkClaude();
+
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   rig.resize(innerWidth, innerHeight);
@@ -266,7 +293,12 @@ function resize() {
 rig.start(innerWidth, innerHeight);
 resize();
 addEventListener('resize', resize);
-select(residents.find((r) => r.agent.name === sessionStorage.getItem(OPEN_KEY)) ?? null);
+// The desktop app can ask for an agent, in the address or once the page is open.
+const wanted = decodeURIComponent(location.hash.slice(1));
+if (wanted) history.replaceState(null, '', '/');
+const residentCalled = (name) => residents.find((r) => r.agent.name === name) ?? null;
+select(residentCalled(wanted) ?? residentCalled(sessionStorage.getItem(OPEN_KEY)));
+window.agentHood?.onOpenAgent((name) => select(residentCalled(name)));
 
 /** Puts every name, and what its agent is saying, above the agent. */
 function placeTags(dt) {
@@ -309,10 +341,29 @@ function placeTags(dt) {
   }
 }
 
+// Drawing takes most of the power, so fast displays get about 60 frames a second,
+// 30 once nobody has touched the page for a while and no agent is busy, and 10 if
+// the user is also in another window. A hidden page is not drawn at all.
+const FRAME_GAP = 10.5; // ms, below one frame at 60 to 90 Hz and above one at 100 Hz or more
+const QUIET_FRAME_GAP = 30;
+const IDLE_FRAME_GAP = 95; // quiet, and the user is in another window
+const QUIET_AFTER = 20_000;
+let lastTouched = performance.now();
+for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'resize']) {
+  addEventListener(type, () => (lastTouched = performance.now()), { passive: true, capture: true });
+}
+function frameGap() {
+  const untouched = performance.now() - lastTouched;
+  const busy = residents.some((r) => r.running || r.character.travelling || !r.bubble.hidden);
+  if (!document.hasFocus() && untouched > 2000) return busy ? QUIET_FRAME_GAP : IDLE_FRAME_GAP;
+  return busy || untouched < QUIET_AFTER ? FRAME_GAP : QUIET_FRAME_GAP;
+}
+
 const before = new THREE.Vector3();
 let last = 0;
 let time = 0;
 renderer.setAnimationLoop((now) => {
+  if (now - last < frameGap()) return;
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   if (!calm) time += dt;

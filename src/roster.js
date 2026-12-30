@@ -1,5 +1,8 @@
-import { agents as handwritten } from '../agents.js';
-import created from '../created-agents.json';
+const response = await fetch('/api/agents').catch(() => null);
+if (!response?.ok) {
+  document.querySelector('#count').textContent = "Agent Hood's server is not answering. Start it, then reload this page.";
+  throw new Error('No agents to show.');
+}
 
 /** Everyone in the colony: agents.js first, then those made with the New agent form. */
-export const agents = [...handwritten, ...created.map((agent) => ({ ...agent, created: true }))];
+export const agents = await response.json();

@@ -69,10 +69,11 @@ function defineAgent(agent, introduction) {
 /**
  * Starts agents through the `claude` command and keeps track of their runs.
  * `loadAgents` gives the current agents, and `townUrl` is where a running agent
- * can reach its neighbours.
+ * can reach its neighbours. `limit` is how many may work at once, and `past` are
+ * runs from earlier sessions.
  */
-export function createRunner(notify, { loadAgents, townUrl }) {
-  const runs = new Map(); // run id -> run, oldest first
+export function createRunner(notify, { loadAgents, townUrl, limit = () => Infinity, past = [] }) {
+  const runs = new Map(past.map((run) => [run.id, run])); // run id -> run, oldest first
   const tokens = new Map(); // token -> the run that holds it, while it is running
   const helped = new Map(); // helper's run id -> tells the asker it has ended
   const children = new Map(); // run id -> process
@@ -148,7 +149,11 @@ export function createRunner(notify, { loadAgents, townUrl }) {
         if (block.type === 'text' && block.text.trim()) run.steps.push({ kind: 'text', text: block.text.trim() });
         if (block.type === 'tool_use') run.steps.push(describeTool(block, run.folder));
       }
-      if (run.steps.length > MAX_STEPS) run.steps.splice(0, run.steps.length - MAX_STEPS);
+      const extra = run.steps.length - MAX_STEPS;
+      if (extra > 0) {
+        run.steps.splice(0, extra);
+        run.dropped += extra;
+      }
       notify(run);
     } else if (message.type === 'result') {
       run.refused = [...new Set((message.permission_denials ?? []).map((d) => {
@@ -169,6 +174,12 @@ export function createRunner(notify, { loadAgents, townUrl }) {
     if (typeof task !== 'string' || !task.trim()) throw new Error('Write a task first.');
     if (!Object.hasOwn(PERMISSION_MODES, access)) throw new Error('Choose what the agent may do.');
     if (isRunning(agent.name)) throw new Error(`${agent.name} is already working.`);
+    const working = [...runs.values()].filter((run) => run.status === 'running').length;
+    if (working >= limit()) {
+      throw new Error(parent
+        ? `Too many agents are working already, so ${agent.name} can't start. Carry on without them.`
+        : `${working} ${working === 1 ? 'agent is' : 'agents are'} working, which is the most allowed at once. Stop one or let it finish first.`);
+    }
 
     const id = slug(agent.name);
     const runId = randomUUID();
@@ -188,6 +199,7 @@ export function createRunner(notify, { loadAgents, townUrl }) {
       access,
       status: 'running',
       steps: [],
+      dropped: 0, // the oldest steps of a long run are let go
       refused: [],
       questions: [],
       result: '',
@@ -319,6 +331,15 @@ export function createRunner(notify, { loadAgents, townUrl }) {
         if (to) run.agent = to;
         else runs.delete(run.id);
       }
+    },
+
+    /** Stops every agent and waits until their processes have ended. */
+    async shutdown() {
+      const ended = [...children.values()].map((child) => new Promise((resolve) => child.once('close', resolve)));
+      for (const run of runs.values()) stopRun(run, 'Agent Hood was closed.');
+      let timer;
+      await Promise.race([Promise.all(ended), new Promise((resolve) => (timer = setTimeout(resolve, 7000)))]);
+      clearTimeout(timer);
     },
 
     stopAll() {

@@ -2,20 +2,62 @@
   "name": "agent-hood",
   "private": true,
   "version": "0.1.0",
+  "description": "A 3D island where your AI agents live and work",
   "type": "module",
+  "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test"
+    "start": "vite build && node server/start.js",
+    "app": "vite build && electron .",
+    "test": "node --test",
+    "package": "vite build && electron-builder --mac dmg --arm64 --publish never"
   },
   "dependencies": {
-    "@fontsource-variable/gabarito": "^6.0.0",
-    "@modelcontextprotocol/sdk": "^1.32.3",
-    "dompurify": "^3.5.2",
-    "marked": "^18.4.4",
-    "three": "^0.188.0"
+    "@modelcontextprotocol/sdk": "^1.32.3"
   },
   "devDependencies": {
+    "@fontsource-variable/gabarito": "^6.0.0",
+    "dompurify": "^3.5.2",
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0",
+    "marked": "^18.4.4",
+    "three": "^0.188.0",
     "vite": "^6.4.6"
+  },
+  "build": {
+    "appId": "com.geekyjunk.agent-hood",
+    "productName": "Agent Hood",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "server/**",
+      "agents.js",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "en"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSDesktopFolderUsageDescription": "Agents work in the folder you choose for them.",
+        "NSDocumentsFolderUsageDescription": "Agents work in the folder you choose for them.",
+        "NSDownloadsFolderUsageDescription": "Agents work in the folder you choose for them."
+      }
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    }
   }
 }

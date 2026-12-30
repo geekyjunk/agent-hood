@@ -8,19 +8,29 @@ export function createRuns(onRun) {
   const events = new EventSource('/api/events');
   events.onmessage = ({ data }) => {
     const update = JSON.parse(data);
-    if (update.defaultFolder) state.defaultFolder = update.defaultFolder;
+    if (update.change) return take(update.change);
+    state.defaultFolder = update.defaultFolder;
     for (const run of update.runs) all.set(run.id, run);
     for (const run of update.runs) if (run === latest(run.agent)) onRun(run);
   };
+
+  /** A change has everything about a run, but only the steps that are new. */
+  function take(change) {
+    const known = all.get(change.id);
+    const steps = known ? known.steps.slice(change.dropped - known.dropped) : [];
+    const run = { ...change, steps: [...steps, ...change.steps] };
+    all.set(run.id, run);
+    if (run === latest(run.agent)) onRun(run);
+  }
 
   async function call(path, init) {
     let response;
     try {
       response = await fetch(`/api/${path}`, init);
     } catch {
-      throw new Error('The agent-hood server is not running. Start it with npm run dev.');
+      throw new Error('The agent-hood server is not running. Start it again.');
     }
-    const data = await response.json().catch(() => ({ error: 'Agents can only run under npm run dev.' }));
+    const data = await response.json().catch(() => ({ error: 'The agent-hood server gave no answer.' }));
     if (!response.ok) throw new Error(data.error);
     return data;
   }
@@ -42,6 +52,8 @@ export function createRuns(onRun) {
 
     /** The skills and models Claude Code has on this computer. */
     options: () => call('options'),
+    /** Whether Claude Code is 'ready', 'missing' or 'signed-out'. */
+    claude: () => call('claude'),
     save: (agent, original) => post('save', { agent, original }),
     remove: (name) => post('remove', { name }),
   };

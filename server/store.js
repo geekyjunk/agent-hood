@@ -1,4 +1,4 @@
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readJsonFile, writeJsonFile } from './files.js';
 
 const LIMITS = { name: 40, role: 80, does: 500, systemPrompt: 100_000, model: 80, access: 10 };
 const LOOKS = ['color', 'shape', 'hat', 'prop', 'home'];
@@ -18,13 +18,10 @@ function clean(input) {
   return agent;
 }
 
-/** Reads and writes created-agents.json, the agents made in the browser. */
+/** Reads and writes the agents made in the page. */
 export function createStore(file) {
-  const read = async () => JSON.parse(await readFile(file, 'utf8'));
-  async function write(agents) {
-    await writeFile(`${file}.tmp`, `${JSON.stringify(agents, null, 2)}\n`);
-    await rename(`${file}.tmp`, file);
-  }
+  const read = () => readJsonFile(file, []);
+  const write = (agents) => writeJsonFile(file, agents);
   // One change at a time, so two saves cannot overwrite each other.
   let queue = Promise.resolve();
   const inTurn = (work) => {
@@ -35,6 +32,8 @@ export function createStore(file) {
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
   return {
+    list: read,
+
     /** Adds an agent, or replaces the created agent called `original`. */
     save: (input, original, handwrittenNames) =>
       inTurn(async () => {

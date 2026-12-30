@@ -29,7 +29,7 @@ Click an agent, write a task, choose the folder it works in and what it may do, 
 | Edit files, and ask me about the rest | File edits in the folder go ahead, and so do simple file commands there such as `touch`, `mv` and `rm` |
 | Work alone, with automatic safety checks | Claude Code's auto mode decides, and can refuse things |
 
-Several agents can work at once. Runs continue if you close the panel or reload the page. They end, and their results are lost, when the server stops. The last 10 runs of each agent are kept until then.
+Several agents can work at once. Runs continue if you close the panel or reload the page. They end when Agent Hood stops. The last 10 runs of each agent are saved, so you can still read them next time. Up to 6 agents can work at once, unless you change that.
 
 ## Answer when it asks
 
@@ -76,7 +76,10 @@ The comment at the top of `agents.js` lists every field, including colour, hat, 
 | Path | What it does |
 | --- | --- |
 | `agents.js`, `created-agents.json` | The agents |
-| `server/` | Starts the agents, streams their progress and saves new ones |
+| `electron/` | The desktop app: its window, menus, menu bar item and notifications |
+| `server/app.js`, `server/runner.js` | The API, and starting and following the agents |
+| `server/serve.js`, `server/plugin.js` | The same server on its own, and inside Vite |
+| `server/store.js`, `server/history.js` | Saving new agents and past runs |
 | `server/town.js`, `server/mcp.js` | The rules for asking neighbours, and the tool agents ask with |
 | `src/main.js` | Selection, picking and the render loop |
 | `src/world.js`, `src/layout.js` | The island, and who lives where |
@@ -87,7 +90,7 @@ The comment at the top of `agents.js` lists every field, including colour, hat, 
 | `src/visits.js` | Walking to a neighbour, and who says what when |
 | `src/questions.js` | Permission requests and questions from agents |
 | `src/agent-form.js` | The form for new agents |
-| `test/` | Tests for the neighbour rules, run with `npm test` |
+| `test/` | Tests for the server and the neighbour rules, run with `npm test` |
 
 ## Run it locally
 
@@ -114,6 +117,25 @@ You need:
 
 3. Open http://localhost:5190.
 
-Press Ctrl+C in the terminal to stop it.
+Press Ctrl+C in the terminal to stop it. `npm start` does the same with the finished page, for when you are not changing the code.
+
+### As a desktop app
+
+There is a desktop app for Macs with Apple silicon. It still needs Claude Code on the computer. To make it, use Node.js 22.12 or newer:
+
+```bash
+npm run package
+```
+
+Open the `.dmg` file this puts in `release/`, then drag Agent Hood to Applications. The app is not signed by a registered Apple developer, so a Mac that downloaded it will refuse to open it at first. If you trust where it came from, go to System Settings, Privacy & Security, and choose Open Anyway.
+
+- Closing the window leaves your agents working. The house in the menu bar shows who is busy or needs you, and brings the island back.
+- You get a notification when an agent finishes or needs your answer while you are doing something else. Click it to go to that agent.
+- Quitting stops your agents, after asking you.
+- The Agents menu sets how many can work at once.
+
+While changing the code, `npm run app` opens the app without packaging it.
+
+The app keeps its agents and runs in `~/Library/Application Support/Agent Hood`, apart from the ones in this folder.
 
 Each task uses your Claude Code account and counts towards its usage. Agents can read, and with your permission change, files in the folder you choose, so only use folders you trust.

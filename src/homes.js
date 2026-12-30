@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { add, ball, box, tube } from './util.js';
+import { add, ball, box, fuse, tube } from './util.js';
 
 const PLASTER = '#f4efe4';
 const TIMBER = '#8a5a3b';
@@ -115,6 +115,7 @@ export const HOMES = Object.keys(builders);
 export function createHome(kind, color) {
   const group = new THREE.Group();
   const { smoke } = (builders[kind] ?? builders.cottage)(group, color);
+  fuse(group);
   const puffs = [];
   if (smoke) {
     for (let i = 0; i < 4; i++) {

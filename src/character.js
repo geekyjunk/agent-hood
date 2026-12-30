@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HOMES, WORK_SPOT } from './homes.js';
-import { add, ball, box, calm, tube } from './util.js';
+import { add, ball, box, calm, fuse, tube } from './util.js';
 
 const INK = '#22262e';
 const SKIN = '#fbe3cb';
@@ -128,7 +128,10 @@ export function createCharacter(look, random) {
   head.position.y = shape.head;
   body.add(head);
   add(head, ball(0.46), SKIN);
-  const eyes = [-0.17, 0.17].map((x) => add(head, ball(0.065), INK, x, 0.02, 0.43));
+  const eyes = new THREE.Group();
+  eyes.position.set(0, 0.02, 0.43);
+  head.add(eyes);
+  for (const x of [-0.17, 0.17]) add(eyes, ball(0.065), INK, x);
   for (const x of [-0.29, 0.29]) add(head, ball(0.08), '#f2a98f', x, -0.11, 0.36).scale.z = 0.4;
   hats[look.hat](head);
 
@@ -151,6 +154,13 @@ export function createCharacter(look, random) {
   hand.position.y = -0.58;
   rightArm.add(hand);
   props[look.prop](hand, look.color);
+
+  // Only what moves on its own stays a separate part.
+  fuse(eyes);
+  fuse(head, [eyes]);
+  fuse(leftArm);
+  fuse(rightArm);
+  fuse(body, [head, leftArm, rightArm]);
 
   // Generous invisible target so agents are easy to click from far away.
   const target = new THREE.Mesh(capsule(1, 1.6), new THREE.MeshBasicMaterial({ visible: false }));
@@ -325,8 +335,7 @@ export function createCharacter(look, random) {
 
       nextBlink -= dt;
       if (nextBlink < 0) nextBlink = 2 + random() * 3.5;
-      const lid = nextBlink < 0.13 ? 0.12 : 1;
-      for (const eye of eyes) eye.scale.y = lid;
+      eyes.scale.y = nextBlink < 0.13 ? 0.12 : 1;
     },
   };
 }
